@@ -710,6 +710,7 @@ namespace OpenUtau.App.Views {
     }
 
     class ExpSetValueState : NoteEditState {
+        private readonly HiFiUtauCurveStroke stroke;
         public override bool UsesIntermediatePoints => true;
         private Point firstPoint;
         private Point lastPoint;
@@ -728,6 +729,7 @@ namespace OpenUtau.App.Views {
             var project = notesVm.Project;
             var part = notesVm.Part;
             track = project.tracks[part!.trackNo];
+            stroke = new HiFiUtauCurveStroke(project, part, descriptor);
             this.descriptor = descriptor;
         }
         public override void Begin(IPointer pointer, Point point) {
@@ -865,12 +867,13 @@ namespace OpenUtau.App.Views {
             if (masked) {
                 DocManager.Inst.ExecuteCmd(new SetMaskedCurveCommand(notesVm.Part, notesVm.PrimaryKey, lastX, (float)lastY, x, (float)y));
             } else {
-                DocManager.Inst.ExecuteCmd(new SetCurveCommand(notesVm.Project, notesVm.Part, notesVm.PrimaryKey, x, (int)y, lastX, (int)lastY));
+                DocManager.Inst.ExecuteCmd(new SetCurveCommand(notesVm.Project, notesVm.Part, notesVm.PrimaryKey, x, (int)y, lastX, (int)lastY, stroke));
             }
         }
     }
 
     class ExpResetValueState : NoteEditState {
+        private readonly HiFiUtauCurveStroke stroke;
         public override bool UsesIntermediatePoints => true;
         private Point lastPoint;
         private int minResetTick;
@@ -893,6 +896,7 @@ namespace OpenUtau.App.Views {
             track = project.tracks[part!.trackNo];
             this.descriptor = descriptor;
             this.mouseButton = mouseButton;
+            stroke = new HiFiUtauCurveStroke(project, part, descriptor);
         }
         public override void Begin(IPointer pointer, Point point) {
             base.Begin(pointer, point);
@@ -954,9 +958,11 @@ namespace OpenUtau.App.Views {
             minResetTick = Math.Min(minResetTick, Math.Min(lastX, x));
             maxResetTick = Math.Max(maxResetTick, Math.Max(lastX, x));
             if (descriptor != null && notesVm.Part != null) {
+                int resetValue = (int)(track.IsHiFiUtauNoteCurve(descriptor)
+                    ? descriptor.CustomDefaultValue : descriptor.defaultValue);
                 DocManager.Inst.ExecuteCmd(new SetCurveCommand(
                     notesVm.Project, notesVm.Part, notesVm.PrimaryKey,
-                    x, (int)descriptor.defaultValue, lastX, (int)descriptor.defaultValue));
+                    x, resetValue, lastX, resetValue, stroke));
             }
         }
 
@@ -1353,6 +1359,7 @@ namespace OpenUtau.App.Views {
         private int firstValue;
         private readonly UExpressionDescriptor descriptor;
         private readonly bool horizontal;
+        private HiFiUtauCurveStroke? stroke;
         protected override string? commandNameKey => "command.exp.edit";
 
         public ExpLineDrawState(
@@ -1368,6 +1375,7 @@ namespace OpenUtau.App.Views {
         public override void Begin(IPointer pointer, Point point) {
             base.Begin(pointer, point);
             var notesVm = vm.NotesViewModel;
+            stroke = new HiFiUtauCurveStroke(notesVm.Project, notesVm.Part!, descriptor);
             firstTick = notesVm.PointToTick(point);
             firstValue = PointToValue(point);
         }
@@ -1389,11 +1397,11 @@ namespace OpenUtau.App.Views {
 
             DocManager.Inst.ExecuteCmd(new SetCurveCommand(
                 notesVm.Project, notesVm.Part, notesVm.PrimaryKey,
-                startTick, startValue, startTick, startValue));
+                startTick, startValue, startTick, startValue, stroke));
             if (startTick != endTick) {
                 DocManager.Inst.ExecuteCmd(new SetCurveCommand(
                     notesVm.Project, notesVm.Part, notesVm.PrimaryKey,
-                    endTick, endValue, startTick, startValue));
+                    endTick, endValue, startTick, startValue, stroke));
             }
             valueTip.UpdateValueTip(horizontal
                 ? $"{firstValue} (Alt)"

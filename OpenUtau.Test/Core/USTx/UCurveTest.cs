@@ -1,4 +1,5 @@
 using System.Linq;
+using OpenUtau.Core.Pipeline;
 using OpenUtau.Core.Ustx;
 using Xunit;
 
@@ -15,6 +16,55 @@ namespace OpenUtau.Test.Core.USTx {
                 Assert.True(expected.Sample(tick) == actual.Sample(tick),
                     $"tick {tick}: expected {expected.Sample(tick)}, actual {actual.Sample(tick)}");
             }
+        }
+
+        [Theory]
+        [InlineData(10)]
+        [InlineData(-10)]
+        public void ShiftExistingRangePreservesShapeAndUnselectedGap(int delta) {
+            var original = MakeCurve([0, 20, 30, 40, 80, 90, 100, 120], [20, 20, 35, 20, 20, 45, 20, 20]);
+            var curve = original.Clone();
+            curve.ShiftExistingRange(15, 45, delta);
+            curve.ShiftExistingRange(75, 105, delta);
+            for (int tick = 0; tick <= 120; tick++) {
+                int change = (tick >= 15 && tick < 45 || tick >= 75 && tick < 105) ? delta : 0;
+                Assert.Equal(original.Sample(tick) + change, curve.Sample(tick));
+            }
+        }
+
+        [Fact]
+        public void DrawingOnTwoPanelValuesPreservesStrokeEdgesAndGap() {
+            var baseline = new CurveSource("tst", [9, 10, 39, 40, 69, 70, 99, 100],
+                [0, 30, 30, 0, 0, 50, 50, 0], 0, 0, false);
+            var curve = new UCurve(Descriptor);
+            curve.ExtendForStroke(20, 20, baseline);
+            curve.Set(20, 40, 20, 40);
+            curve.ExtendForStroke(80, 80, baseline);
+            curve.Set(80, 35, 80, 35);
+            Assert.Equal(new[] { 30, 40, 30, 30, 0, 0, 50, 50, 35, 50 },
+                new[] { 15, 20, 25, 39, 40, 69, 70, 75, 80, 85 }.Select(curve.Sample));
+        }
+
+        [Theory]
+        [InlineData(50)]
+        [InlineData(-50)]
+        public void MovingBackFromALimitRestoresTheDrawnShape(int shift) {
+            var original = MakeCurve([0, 20, 60, 140, 180, 200], [50, 50, 90, 10, 50, 50]);
+            var curve = original.Clone();
+            var project = new UProject();
+            var track = new UTrack();
+            var part = new UVoicePart();
+            int totalShift = 0;
+            foreach (int step in new[] { shift, -shift / 2, -shift / 2 }) {
+                curve.ShiftExistingRange(10, 190, step);
+                totalShift += step;
+                var effective = CurveSource.FromHiFiUtauNoteValues(project, track, part, Descriptor, curve.xs, curve.ys);
+                for (int tick = 0; tick <= 200; tick++) {
+                    int expected = original.Sample(tick) + (tick >= 10 && tick < 190 ? totalShift : 0);
+                    Assert.Equal(System.Math.Clamp(expected, 0, 100), effective?.Sample(tick) ?? curve.Sample(tick));
+                }
+            }
+            AssertSameValues(original, curve, 0, 200);
         }
 
         [Fact]

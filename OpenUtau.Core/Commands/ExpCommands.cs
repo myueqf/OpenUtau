@@ -310,6 +310,29 @@ namespace OpenUtau.Core {
         }
     }
 
+    public class HiFiUtauCurveStroke {
+        readonly Pipeline.CurveSource? baseline;
+        readonly float offset;
+
+        public HiFiUtauCurveStroke(UProject project, UVoicePart part, UExpressionDescriptor descriptor) {
+            var track = project.tracks[part.trackNo];
+            if (track.IsHiFiUtauNoteCurve(descriptor)) {
+                var drawn = part.curves.FirstOrDefault(c => c.abbr == descriptor.abbr);
+                baseline = Pipeline.CurveSource.FromHiFiUtauNoteValues(project, track, part, descriptor,
+                    drawn?.xs ?? new List<int>(), drawn?.ys ?? new List<int>(), 0);
+                offset = SetGlobalCurveCommand.GetGlobalOffset(part, descriptor.abbr, descriptor);
+            }
+        }
+
+        public int BaseValue(int value) => (int)Math.Round(value - offset);
+
+        public void Prepare(UCurve curve, int x, int lastX) {
+            if (baseline != null) {
+                curve.ExtendForStroke(x, lastX, baseline);
+            }
+        }
+    }
+
     public class SetCurveCommand : ExpCommand {
         readonly UProject project;
         readonly string abbr;
@@ -317,6 +340,7 @@ namespace OpenUtau.Core {
         readonly int y;
         readonly int lastX;
         readonly int lastY;
+        readonly HiFiUtauCurveStroke? stroke;
         int[] oldXs;
         int[] oldYs;
         public override ValidateOptions ValidateOptions
@@ -326,14 +350,16 @@ namespace OpenUtau.Core {
                 SkipPhonemizer = true,
                 SkipPhoneme = true,
             };
-        public SetCurveCommand(UProject project, UVoicePart part, string abbr, int x, int y, int lastX, int lastY) : base(part) {
+        public SetCurveCommand(UProject project, UVoicePart part, string abbr, int x, int y, int lastX, int lastY,
+                HiFiUtauCurveStroke? stroke = null) : base(part) {
             this.project = project;
             this.abbr = abbr;
             Key = abbr;
             this.x = x;
-            this.y = y;
+            this.y = stroke?.BaseValue(y) ?? y;
             this.lastX = lastX;
-            this.lastY = lastY;
+            this.lastY = stroke?.BaseValue(lastY) ?? lastY;
+            this.stroke = stroke;
             var curve = part.curves.FirstOrDefault(c => c.abbr == abbr);
             oldXs = curve?.xs.ToArray();
             oldYs = curve?.ys.ToArray();
@@ -347,10 +373,13 @@ namespace OpenUtau.Core {
                     curve = new UCurve(descriptor);
                     Part.curves.Add(curve);
                 }
-                InitializeHiFiUtauNoteBaseline(curve);
-                float globalOffset = track.IsHiFiUtauNoteCurve(descriptor)
-                    ? SetGlobalCurveCommand.GetGlobalOffset(Part, descriptor.abbr, descriptor)
-                    : 0;
+                float globalOffset = 0;
+                if (stroke != null) {
+                    stroke.Prepare(curve, x, lastX);
+                } else if (track.IsHiFiUtauNoteCurve(descriptor)) {
+                    InitializeHiFiUtauNoteBaseline(curve);
+                    globalOffset = SetGlobalCurveCommand.GetGlobalOffset(Part, descriptor.abbr, descriptor);
+                }
                 int y1 = (int)Math.Clamp(y - globalOffset, descriptor.min, descriptor.max);
                 int lastY1 = (int)Math.Clamp(lastY - globalOffset, descriptor.min, descriptor.max);
                 curve.Set(x, y1, lastX, lastY1);
@@ -475,97 +504,6 @@ namespace OpenUtau.Core {
         }
         private List<int>? GetCurveYs(UCurve? curve) {
             return setReal ? curve?.realYs : curve?.ys;
-        }
-    }
-
-    public class ShiftCurveRangeCommand : ExpCommand {
-        readonly string abbr;
-        readonly int[] oldXs;
-        readonly int[] oldYs;
-        readonly int[] newXs;
-        readonly int[] newYs;
-        public bool HasChanges { get; }
-        public override ValidateOptions ValidateOptions
-            => new ValidateOptions {
-                SkipTiming = true,
-                Part = Part,
-                SkipPhonemizer = true,
-                SkipPhoneme = true,
-            };
-
-        public ShiftCurveRangeCommand(
-            UVoicePart part,
-            string abbr,
-            IEnumerable<(int start, int end, float delta)> ranges) : base(part) {
-            this.abbr = abbr;
-            var curve = part.curves.FirstOrDefault(curve => curve.abbr == abbr);
-            oldXs = curve?.xs.ToArray() ?? Array.Empty<int>();
-            oldYs = curve?.ys.ToArray() ?? Array.Empty<int>();
-            var xs = oldXs.ToList();
-            var ys = oldYs.ToList();
-            if (curve != null) {
-                foreach (var (start, end, delta) in ranges.OrderBy(range => range.start)) {
-                    if (Math.Abs(delta) < 0.001f ||
-                        oldXs.Length == 0 || oldXs[0] >= end || oldXs[^1] < start) {
-                        continue;
-                    }
-                    var snapshot = new UCurve(curve.descriptor) {
-                        xs = xs.ToList(),
-                        ys = ys.ToList(),
-                    };
-                    int innerEnd = Math.Max(start, end - UCurve.interval);
-                    var anchors = new[] {
-                        (x: start - UCurve.interval, y: snapshot.Sample(start - UCurve.interval)),
-                        (x: start, y: Shift(snapshot.Sample(start))),
-                        (x: innerEnd, y: Shift(snapshot.Sample(innerEnd))),
-                        (x: end, y: snapshot.Sample(end)),
-                    };
-                    for (int i = 0; i < xs.Count; i++) {
-                        if (start <= xs[i] && xs[i] < end) {
-                            ys[i] = Shift(ys[i]);
-                        }
-                    }
-                    foreach (var anchor in anchors) {
-                        Upsert(xs, ys, anchor.x, anchor.y);
-                    }
-
-                    // Keep the shifted curve unbounded internally. The descriptor range is
-                    // applied only when the effective value is displayed or rendered, so
-                    // moving a note to a limit does not destroy its original shape.
-                    int Shift(int value) => (int)Math.Round(value + delta);
-                }
-            }
-            newXs = xs.ToArray();
-            newYs = ys.ToArray();
-            HasChanges = !oldXs.SequenceEqual(newXs) || !oldYs.SequenceEqual(newYs);
-        }
-
-        public override string ToString() => "Shift Curve";
-
-        public override void Execute() => SetCurve(newXs, newYs);
-
-        public override void Unexecute() => SetCurve(oldXs, oldYs);
-
-        void SetCurve(int[] xs, int[] ys) {
-            var curve = Part.curves.FirstOrDefault(curve => curve.abbr == abbr);
-            if (curve == null) {
-                return;
-            }
-            curve.xs.Clear();
-            curve.xs.AddRange(xs);
-            curve.ys.Clear();
-            curve.ys.AddRange(ys);
-        }
-
-        static void Upsert(List<int> xs, List<int> ys, int x, int y) {
-            int index = xs.BinarySearch(x);
-            if (index >= 0) {
-                ys[index] = y;
-                return;
-            }
-            index = ~index;
-            xs.Insert(index, x);
-            ys.Insert(index, y);
         }
     }
 

@@ -541,7 +541,7 @@ namespace OpenUtau.Core.Render {
                 }
                 float globalOffset = inputs != null && inputs.GlobalOffsets.TryGetValue(descriptor.abbr, out var offset)
                     ? offset : 0;
-                if (inputs != null && !graphDriven) {
+                if (inputs != null && !graphDriven && !curve.IsHiFiUtauEffective) {
                     bool hasOverrides = inputs.Phones.Skip(phraseStart).Take(phraseEnd - phraseStart)
                         .Any(p => p.Values.TryGetValue(descriptor.abbr, out var value) && value.Item2);
                     if (!source.Curves.Any(c => c.Abbr == descriptor.abbr) && descriptor.skipOutputIfDefault
@@ -574,19 +574,19 @@ namespace OpenUtau.Core.Render {
                     case Format.Ustx.SHFC: toneShift = curveSampled; break;
                     case Format.Ustx.GENC:
                         gender = curveSampled;
-                        genderCurveActive = curve.IsEmpty ? curveActive : ActiveCurve(curve, curveSampled.Length);
+                        genderCurveActive = inputs != null || curve.IsEmpty ? curveActive : ActiveCurve(curve, curveSampled.Length);
                         break;
                     case Format.Ustx.TENC:
                         tension = curveSampled;
-                        tensionCurveActive = curve.IsEmpty ? curveActive : ActiveCurve(curve, curveSampled.Length);
+                        tensionCurveActive = inputs != null || curve.IsEmpty ? curveActive : ActiveCurve(curve, curveSampled.Length);
                         break;
                     case Format.Ustx.BREC:
                         breathiness = curveSampled;
-                        breathinessCurveActive = curve.IsEmpty ? curveActive : ActiveCurve(curve, curveSampled.Length);
+                        breathinessCurveActive = inputs != null || curve.IsEmpty ? curveActive : ActiveCurve(curve, curveSampled.Length);
                         break;
                     case Format.Ustx.VOIC:
                         voicing = curveSampled;
-                        voicingCurveActive = curve.IsEmpty ? curveActive : ActiveCurve(curve, curveSampled.Length);
+                        voicingCurveActive = inputs != null || curve.IsEmpty ? curveActive : ActiveCurve(curve, curveSampled.Length);
                         break;
                     case Format.Ustx.XSY:
                         xsy = curveSampled;
@@ -655,7 +655,16 @@ namespace OpenUtau.Core.Render {
 
         private static bool[] SampleCurveActivity(Pipeline.CurveSource curve, int start, int length) {
             var result = new bool[length];
-            if (curve.Xs.Length > 0) {
+            if (curve.HiFiUtauActiveRanges is { } ranges) {
+                int range = 0;
+                for (int i = 0; i < length; i++) {
+                    int tick = start + i * UCurve.interval;
+                    while (range < ranges.Length && ranges[range].end <= tick) {
+                        range++;
+                    }
+                    result[i] = range < ranges.Length && ranges[range].start <= tick;
+                }
+            } else if (curve.Xs.Length > 0) {
                 for (int i = 0; i < length; i++) {
                     int tick = start + i * UCurve.interval;
                     result[i] = curve.Xs[0] <= tick && tick <= curve.Xs[^1];
@@ -669,8 +678,9 @@ namespace OpenUtau.Core.Render {
         // retains live notes/parts and its lifetime follows the source's lifetime.
         internal sealed class PhoneInputs {
             internal readonly Dictionary<string, Tuple<float, bool>> Values = new();
+            internal readonly Dictionary<string, float> EffectiveValues = new();
             internal UOto Oto2;
-            internal float Value(string abbr) => Values.TryGetValue(abbr, out var value) ? value.Item1 : 0;
+            internal float Value(string abbr) => EffectiveValues.TryGetValue(abbr, out var value) ? value : 0;
         }
 
         sealed class SourceInputs {
@@ -706,7 +716,13 @@ namespace OpenUtau.Core.Render {
                 var p = phonemes[i];
                 var phone = inputs.Phones[i] = new PhoneInputs();
                 foreach (var descriptor in inputs.Descriptors) {
-                    phone.Values[descriptor.abbr] = p.GetExpression(project, track, descriptor.abbr);
+                    var expression = p.GetExpression(project, track, descriptor.abbr);
+                    phone.Values[descriptor.abbr] = expression;
+                    // Outside manual automation the renderer falls back to these phone values.
+                    // Apply the same offset and bounds as the effective curve, without changing raw inputs.
+                    inputs.GlobalOffsets.TryGetValue(descriptor.abbr, out float offset);
+                    phone.EffectiveValues[descriptor.abbr] = Math.Clamp(
+                        expression.Item1 + offset, descriptor.min, descriptor.max);
                 }
                 string color = xsyAvailable ? p.GetVoiceColor2(project, track) : null;
                 if (p.oto != null && color != null && track.Singer.TryGetMappedOto(p.oto.Phonetic ?? p.phoneme,

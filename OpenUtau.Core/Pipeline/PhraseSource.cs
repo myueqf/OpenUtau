@@ -137,6 +137,8 @@ namespace OpenUtau.Core.Pipeline {
         public readonly int DefaultY;
         public readonly float Min;
         public readonly bool IsEmpty;
+        internal readonly bool IsHiFiUtauEffective;
+        internal readonly (int start, int end)[]? HiFiUtauActiveRanges;
 
         internal CurveSource(UCurve curve, int defaultY) {
             Abbr = curve.abbr;
@@ -148,17 +150,98 @@ namespace OpenUtau.Core.Pipeline {
         }
 
         /// <summary>An absent curve: sampling always returns the default value.</summary>
-        internal CurveSource(string abbr, int[] xs, int[] ys, int defaultY, float min, bool isEmpty) {
+        internal CurveSource(string abbr, int[] xs, int[] ys, int defaultY, float min, bool isEmpty,
+                bool isHiFiUtauEffective = false, (int start, int end)[]? hiFiUtauActiveRanges = null) {
             Abbr = abbr;
             Xs = xs;
             Ys = ys;
             DefaultY = defaultY;
             Min = min;
             IsEmpty = isEmpty;
+            IsHiFiUtauEffective = isHiFiUtauEffective;
+            HiFiUtauActiveRanges = hiFiUtauActiveRanges;
         }
 
         internal static CurveSource Empty(string abbr, int defaultY, float min) =>
             new CurveSource(abbr, Array.Empty<int>(), Array.Empty<int>(), defaultY, min, true);
+
+        public static CurveSource? FromHiFiUtauNoteValues(UProject project, UTrack track, UVoicePart part,
+                UExpressionDescriptor descriptor, List<int> drawnXs, List<int> drawnYs) {
+            float offset = SetGlobalCurveCommand.GetGlobalOffset(part, descriptor.abbr, descriptor);
+            return FromHiFiUtauNoteValues(project, track, part, descriptor, drawnXs, drawnYs, offset);
+        }
+
+        internal static CurveSource? FromHiFiUtauNoteValues(UProject project, UTrack track, UVoicePart part,
+                UExpressionDescriptor descriptor, List<int> drawnXs, List<int> drawnYs, float offset) {
+            var overrides = part.phonemes
+                .Where(p => !p.Error && p.Parent != null && p.position < p.End)
+                .Select(p => (start: p.position, end: p.End, expression: p.GetExpression(project, track, descriptor.abbr)))
+                .Where(p => p.expression.Item2)
+                .OrderBy(p => p.start)
+                .ToArray();
+            bool needsClipping = drawnYs.Any(y => y + offset < descriptor.min || y + offset > descriptor.max);
+            if (overrides.Length == 0 && offset == 0 && !needsClipping) {
+                return null;
+            }
+
+            var ticks = new SortedSet<int>(drawnXs);
+            if (drawnXs.Count > 0) {
+                ticks.Add(drawnXs[0] - 1);
+                ticks.Add(drawnXs[^1] + 1);
+            }
+            if (needsClipping) {
+                // Keep the original slope up to the tick where it crosses a limit.
+                for (int i = 1; i < drawnXs.Count; i++) {
+                    AddCrossing(i, descriptor.min - offset);
+                    AddCrossing(i, descriptor.max - offset);
+                }
+            }
+            foreach (var (start, end, _) in overrides) {
+                ticks.Add(start - 1);
+                ticks.Add(start);
+                ticks.Add(end - 1);
+                ticks.Add(end);
+            }
+
+            int Effective(float value) => (int)Math.Round(Math.Clamp(value + offset, descriptor.min, descriptor.max));
+            var drawn = new UCurve(descriptor) { xs = drawnXs, ys = drawnYs };
+            int phone = 0;
+            int[] xs = ticks.ToArray();
+            var ys = new int[xs.Length];
+            for (int i = 0; i < xs.Length; i++) {
+                int tick = xs[i];
+                while (phone < overrides.Length && overrides[phone].end <= tick) {
+                    phone++;
+                }
+                float value = descriptor.CustomDefaultValue;
+                if (drawnXs.Count > 0 && drawnXs[0] <= tick && tick <= drawnXs[^1]) {
+                    value = drawn.Sample(tick);
+                } else if (phone < overrides.Length && overrides[phone].start <= tick) {
+                    value = overrides[phone].expression.Item1;
+                }
+                ys[i] = Effective(value);
+            }
+            // Effective samples also contain defaults and global offsets. Only drawn automation
+            // and explicit note overrides suppress a phoneme's own value during rendering.
+            var activeRanges = overrides.Select(p => (p.start, p.end)).ToList();
+            if (drawnXs.Count > 0) {
+                activeRanges.Add((drawnXs[0], drawnXs[^1] + 1));
+            }
+            return new CurveSource(descriptor.abbr, xs, ys, Effective(descriptor.CustomDefaultValue), descriptor.min,
+                isEmpty: false, isHiFiUtauEffective: true,
+                hiFiUtauActiveRanges: activeRanges.OrderBy(range => range.start).ToArray());
+
+            void AddCrossing(int i, float limit) {
+                int from = drawnYs[i - 1];
+                int to = drawnYs[i];
+                if (Math.Min(from, to) < limit && limit < Math.Max(from, to)) {
+                    double fraction = ((double)limit - from) / ((double)to - from);
+                    double tick = drawnXs[i - 1] + fraction * (drawnXs[i] - drawnXs[i - 1]);
+                    ticks.Add((int)Math.Floor(tick));
+                    ticks.Add((int)Math.Ceiling(tick));
+                }
+            }
+        }
 
         public int Sample(int x) {
             int idx = Array.BinarySearch(Xs, x);
@@ -436,13 +519,21 @@ namespace OpenUtau.Core.Pipeline {
                     n.Next != null ? noteIndexByNote[n.Next] : -1,
                     n.Extends != null ? noteIndexByNote[n.Extends] : -1);
             }
-            Curves = part.curves
-                .Select(c => new CurveSource(c, (int)(c.descriptor?.defaultValue ?? 0)))
-                .ToArray();
             // The supported project curve descriptors, in document order.
             CurveDescriptors = project.expressions.Values
                 .Where(d => d.type == UExpressionType.Curve && Renderer.SupportsExpression(d))
                 .ToArray();
+            var curves = part.curves.Select(c => new CurveSource(c, (int)(c.descriptor?.defaultValue ?? 0))).ToList();
+            foreach (var descriptor in track.GetSupportedExps(project).Where(track.IsHiFiUtauNoteCurve)) {
+                var drawn = part.curves.FirstOrDefault(c => c.abbr == descriptor.abbr);
+                var effective = CurveSource.FromHiFiUtauNoteValues(project, track, part, descriptor,
+                    drawn?.xs ?? new List<int>(), drawn?.ys ?? new List<int>());
+                if (effective != null) {
+                    curves.RemoveAll(c => c.Abbr == descriptor.abbr);
+                    curves.Add(effective);
+                }
+            }
+            Curves = curves.ToArray();
             Resolution = project.resolution;
             CurveDefaults = project.expressions.Values
                 .Where(d => d.type == UExpressionType.Curve)
