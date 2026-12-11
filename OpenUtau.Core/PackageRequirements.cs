@@ -18,6 +18,7 @@ namespace OpenUtau.Core {
         /// <summary>The packages a track's renderer (and resampler) needs. hifisampler needs hnsep only for its curves.</summary>
         public static string[] For(URenderSettings settings) => settings.renderer switch {
             Renderers.WORLDLINE_R11 => [Hnsep.PackageId],
+            Renderers.HIFIUTAU => [Hnsep.PackageId],
             Renderers.WORLDLINE_R2 => [HifiVocoder.PackageId],
             Renderers.CLASSIC when (settings.Resampler?.ToString() ?? settings.resampler) == HifisamplerResampler.name
                 => [HifiVocoder.PackageId, Hnsep.PackageId],

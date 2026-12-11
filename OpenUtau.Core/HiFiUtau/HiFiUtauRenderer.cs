@@ -104,9 +104,9 @@ namespace OpenUtau.Core.HiFiUtau {
 
                     var rawHash = ComputeRawHash(phrase);
                     var rawWavPath = Path.Join(rawDir, $"{model.Hash:x16}-{rawHash:x16}.wav");
-                    var finalWavPath = Path.Join(finalDir, $"{model.Hash:x16}-{rawHash:x16}-{phrase.hash:x16}-classic-direct-v2-hg-growl-rd-tension-v2-hn-gain-v2.wav");
-                    var hnsepHarmonicPath = Path.Join(hnsepDir, $"harmonic-{model.Hash:x16}-{rawHash:x16}.wav");
-                    var hnsepNoisePath = Path.Join(hnsepDir, $"noise-{model.Hash:x16}-{rawHash:x16}.wav");
+                    var finalWavPath = Path.Join(finalDir, $"{model.Hash:x16}-{rawHash:x16}-{phrase.hash:x16}-classic-direct-v2-hg-growl-rd-tension-v2-hn-gain-v2-hnsep-shared-v1.wav");
+                    var hnsepHarmonicPath = Path.Join(hnsepDir, $"harmonic-{model.Hash:x16}-{rawHash:x16}-hnsep-shared-v1.wav");
+                    var hnsepNoisePath = Path.Join(hnsepDir, $"noise-{model.Hash:x16}-{rawHash:x16}-hnsep-shared-v1.wav");
                     phrase.AddCacheFile(finalWavPath);
                     phrase.AddCacheFile(rawWavPath);
                     phrase.AddCacheFile(hnsepHarmonicPath);
@@ -136,8 +136,7 @@ namespace OpenUtau.Core.HiFiUtau {
                                     harmonic = LoadCacheWave(hnsepHarmonicPath);
                                     noise = LoadCacheWave(hnsepNoisePath);
                                 } else {
-                                    var hnsep = AudioPostProcessor.GetSeparator();
-                                    (harmonic, noise) = hnsep.Separate(result.samples);
+                                    (harmonic, noise) = AudioPostProcessor.Separate(result.samples);
                                     WriteCacheWave(hnsepHarmonicPath, harmonic);
                                     WriteCacheWave(hnsepNoisePath, noise);
                                 }

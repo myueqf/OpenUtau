@@ -1,9 +1,8 @@
 ﻿using System;
-using System.Collections.Generic;
-using System.IO;
 using System.Linq;
 using System.Numerics;
 using OpenUtau.Classic.Hifisampler;
+using OpenUtau.Core.Analysis;
 using OpenUtau.Core.Format;
 using OpenUtau.Core.Render;
 
@@ -12,9 +11,6 @@ namespace OpenUtau.Core.HiFiUtau {
         const int SampleRate = AudioPostProcessingDsp.SampleRate;
         const int FftSize = 2048;
         const int Hop = 512;
-
-        static readonly object separatorLock = new object();
-        static readonly Dictionary<string, HnsepSeparator> separators = new Dictionary<string, HnsepSeparator>();
 
         public static void Apply(
             RenderPhrase phrase,
@@ -126,9 +122,7 @@ namespace OpenUtau.Core.HiFiUtau {
                 return;
             }
 
-            var hnsep = GetSeparator();
-
-            var (harmonic, noise) = hnsep.Separate(samples);
+            var (harmonic, noise) = Separate(samples);
             int length = Math.Min(samples.Length, Math.Min(harmonic.Length, noise.Length));
             if (length <= 0) {
                 return;
@@ -190,32 +184,20 @@ namespace OpenUtau.Core.HiFiUtau {
             MixComponents(samples, harmonic, noise, length);
         }
 
-        public static HnsepSeparator GetSeparator() {
-            if (!HnsepSeparator.TryResolveModelPath(out var modelPath)) {
-                throw Error(
-                    "HN-SEP model is required for HiFiUTAU BREC/TENC/VOIC. Please download from: https://github.com/xiaobaijunya/HIFIUTAU_model/releases",
-                    new FileNotFoundException("HN-SEP model package hnsep_VR_44.1k_hop512_240512 is not installed. Please download from: https://github.com/xiaobaijunya/HIFIUTAU_model/releases"),
-                    false);
+        internal static (float[] harmonic, float[] noise) Separate(float[] samples) {
+            if (samples.Length == 0) {
+                return (Array.Empty<float>(), Array.Empty<float>());
             }
-            lock (separatorLock) {
-                if (separators.TryGetValue(modelPath, out var separator)) {
-                    return separator;
-                }
-                try {
-                    separator = HnsepSeparator.Load(modelPath);
-                } catch (Exception e) {
-                    throw Error(
-                        $"Failed to load HN-SEP model: {modelPath}",
-                        e,
-                        false);
-                }
-                separators[modelPath] = separator;
-                return separator;
+            var hnsep = Hnsep.Instance;
+            if (hnsep.SampleRate != SampleRate) {
+                throw new NotSupportedException($"hnsep model sample rate {hnsep.SampleRate} Hz, expected {SampleRate} Hz.");
             }
-        }
-
-        static MessageCustomizableException Error(string message, Exception e, bool showStackTrace) {
-            return new MessageCustomizableException(message, message, e, showStackTrace);
+            var harmonic = hnsep.Harmonic(samples);
+            var noise = new float[samples.Length];
+            for (int i = 0; i < noise.Length; i++) {
+                noise[i] = samples[i] - harmonic[i];
+            }
+            return (harmonic, noise);
         }
 
         public static bool HasNonDefaultCurve(float[]? curve, float defaultValue, float tolerance) {

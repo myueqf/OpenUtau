@@ -42,6 +42,8 @@ namespace OpenUtau.Core {
         public void EnginesNeedTheirPackages() {
             Assert.Equal(new[] { Hnsep.PackageId },
                 PackageRequirements.For(new URenderSettings { renderer = Renderers.WORLDLINE_R11 }));
+            Assert.Equal(new[] { Hnsep.PackageId },
+                PackageRequirements.For(new URenderSettings { renderer = Renderers.HIFIUTAU }));
             Assert.Equal(new[] { HifiVocoder.PackageId },
                 PackageRequirements.For(new URenderSettings { renderer = Renderers.WORLDLINE_R2 }));
             Assert.Equal(new[] { HifiVocoder.PackageId, Hnsep.PackageId },
