@@ -17,7 +17,7 @@ namespace OpenUtau.Core {
                 UExpressionDescriptor descriptor, IEnumerable<(UNote note, int start, int end)> selection, float? value) {
             string abbr = descriptor.abbr;
             float offset = SetGlobalCurveCommand.GetGlobalOffset(part, abbr, descriptor);
-            float target = Math.Clamp((value ?? descriptor.CustomDefaultValue) - offset, descriptor.min, descriptor.max);
+            float target = Math.Clamp(value ?? descriptor.CustomDefaultValue, descriptor.min, descriptor.max) - offset;
             var ranges = selection.OrderBy(r => r.start).ThenBy(r => r.note.position).ToArray();
             var curve = part.curves.FirstOrDefault(c => c.abbr == abbr);
             var edited = curve?.Clone();
@@ -44,8 +44,8 @@ namespace OpenUtau.Core {
                         values = [note.phonemeExpressions.FirstOrDefault(e => e.abbr == abbr && e.index == 0)?.value];
                     }
                     for (int j = 0; j < values.Length; j++) {
-                        float shifted = Math.Clamp((values[j] ?? descriptor.CustomDefaultValue) + delta,
-                            descriptor.min, descriptor.max);
+                        // Store the translation without clipping so moving back from a limit restores the shape.
+                        float shifted = (values[j] ?? descriptor.CustomDefaultValue) + delta;
                         values[j] = shifted == descriptor.CustomDefaultValue ? null : shifted;
                     }
                     if (values.All(v => v == values[0])) {

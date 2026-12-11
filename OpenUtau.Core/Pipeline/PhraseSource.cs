@@ -138,6 +138,7 @@ namespace OpenUtau.Core.Pipeline {
         public readonly float Min;
         public readonly bool IsEmpty;
         internal readonly bool IsHiFiUtauEffective;
+        internal readonly (int start, int end)[]? HiFiUtauActiveRanges;
 
         internal CurveSource(UCurve curve, int defaultY) {
             Abbr = curve.abbr;
@@ -150,7 +151,7 @@ namespace OpenUtau.Core.Pipeline {
 
         /// <summary>An absent curve: sampling always returns the default value.</summary>
         internal CurveSource(string abbr, int[] xs, int[] ys, int defaultY, float min, bool isEmpty,
-                bool isHiFiUtauEffective = false) {
+                bool isHiFiUtauEffective = false, (int start, int end)[]? hiFiUtauActiveRanges = null) {
             Abbr = abbr;
             Xs = xs;
             Ys = ys;
@@ -158,6 +159,7 @@ namespace OpenUtau.Core.Pipeline {
             Min = min;
             IsEmpty = isEmpty;
             IsHiFiUtauEffective = isHiFiUtauEffective;
+            HiFiUtauActiveRanges = hiFiUtauActiveRanges;
         }
 
         internal static CurveSource Empty(string abbr, int defaultY, float min) =>
@@ -219,8 +221,15 @@ namespace OpenUtau.Core.Pipeline {
                 }
                 ys[i] = Effective(value);
             }
+            // Effective samples also contain defaults and global offsets. Only drawn automation
+            // and explicit note overrides suppress a phoneme's own value during rendering.
+            var activeRanges = overrides.Select(p => (p.start, p.end)).ToList();
+            if (drawnXs.Count > 0) {
+                activeRanges.Add((drawnXs[0], drawnXs[^1] + 1));
+            }
             return new CurveSource(descriptor.abbr, xs, ys, Effective(descriptor.CustomDefaultValue), descriptor.min,
-                isEmpty: false, isHiFiUtauEffective: true);
+                isEmpty: false, isHiFiUtauEffective: true,
+                hiFiUtauActiveRanges: activeRanges.OrderBy(range => range.start).ToArray());
 
             void AddCrossing(int i, float limit) {
                 int from = drawnYs[i - 1];
@@ -515,7 +524,7 @@ namespace OpenUtau.Core.Pipeline {
                 .Where(d => d.type == UExpressionType.Curve && Renderer.SupportsExpression(d))
                 .ToArray();
             var curves = part.curves.Select(c => new CurveSource(c, (int)(c.descriptor?.defaultValue ?? 0))).ToList();
-            foreach (var descriptor in CurveDescriptors.Where(track.IsHiFiUtauNoteCurve)) {
+            foreach (var descriptor in track.GetSupportedExps(project).Where(track.IsHiFiUtauNoteCurve)) {
                 var drawn = part.curves.FirstOrDefault(c => c.abbr == descriptor.abbr);
                 var effective = CurveSource.FromHiFiUtauNoteValues(project, track, part, descriptor,
                     drawn?.xs ?? new List<int>(), drawn?.ys ?? new List<int>());

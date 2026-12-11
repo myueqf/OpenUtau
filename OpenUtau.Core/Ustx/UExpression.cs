@@ -126,10 +126,11 @@ namespace OpenUtau.Core.Ustx {
 
         public int? index;
         public string abbr;
+        // Preserve raw curve note values through cloning and serialization; consumers clip effective values.
         public float value {
             get => _value;
             set => _value = descriptor == null ? value
-                : abbr == Format.Ustx.CLR || abbr == Format.Ustx.CLRY ? value
+                : descriptor.type == UExpressionType.Curve || abbr == Format.Ustx.CLR || abbr == Format.Ustx.CLRY ? value
                 : Math.Min(descriptor.max, Math.Max(descriptor.min, value));
         }
 
