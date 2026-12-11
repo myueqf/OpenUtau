@@ -137,6 +137,7 @@ namespace OpenUtau.Core.Pipeline {
         public readonly int DefaultY;
         public readonly float Min;
         public readonly bool IsEmpty;
+        internal readonly bool IsHiFiUtauEffective;
 
         internal CurveSource(UCurve curve, int defaultY) {
             Abbr = curve.abbr;
@@ -148,13 +149,15 @@ namespace OpenUtau.Core.Pipeline {
         }
 
         /// <summary>An absent curve: sampling always returns the default value.</summary>
-        internal CurveSource(string abbr, int[] xs, int[] ys, int defaultY, float min, bool isEmpty) {
+        internal CurveSource(string abbr, int[] xs, int[] ys, int defaultY, float min, bool isEmpty,
+                bool isHiFiUtauEffective = false) {
             Abbr = abbr;
             Xs = xs;
             Ys = ys;
             DefaultY = defaultY;
             Min = min;
             IsEmpty = isEmpty;
+            IsHiFiUtauEffective = isHiFiUtauEffective;
         }
 
         internal static CurveSource Empty(string abbr, int defaultY, float min) =>
@@ -163,6 +166,11 @@ namespace OpenUtau.Core.Pipeline {
         public static CurveSource? FromHiFiUtauNoteValues(UProject project, UTrack track, UVoicePart part,
                 UExpressionDescriptor descriptor, List<int> drawnXs, List<int> drawnYs) {
             float offset = SetGlobalCurveCommand.GetGlobalOffset(part, descriptor.abbr, descriptor);
+            return FromHiFiUtauNoteValues(project, track, part, descriptor, drawnXs, drawnYs, offset);
+        }
+
+        internal static CurveSource? FromHiFiUtauNoteValues(UProject project, UTrack track, UVoicePart part,
+                UExpressionDescriptor descriptor, List<int> drawnXs, List<int> drawnYs, float offset) {
             var overrides = part.phonemes
                 .Where(p => !p.Error && p.Parent != null && p.position < p.End)
                 .Select(p => (start: p.position, end: p.End, expression: p.GetExpression(project, track, descriptor.abbr)))
@@ -203,7 +211,8 @@ namespace OpenUtau.Core.Pipeline {
                 }
                 ys[i] = Effective(value);
             }
-            return new CurveSource(descriptor.abbr, xs, ys, Effective(descriptor.CustomDefaultValue), descriptor.min, false);
+            return new CurveSource(descriptor.abbr, xs, ys, Effective(descriptor.CustomDefaultValue), descriptor.min,
+                isEmpty: false, isHiFiUtauEffective: true);
         }
 
         public int Sample(int x) {

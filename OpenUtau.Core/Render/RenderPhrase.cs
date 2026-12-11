@@ -541,7 +541,7 @@ namespace OpenUtau.Core.Render {
                 }
                 float globalOffset = inputs != null && inputs.GlobalOffsets.TryGetValue(descriptor.abbr, out var offset)
                     ? offset : 0;
-                if (inputs != null && !graphDriven) {
+                if (inputs != null && !graphDriven && !curve.IsHiFiUtauEffective) {
                     bool hasOverrides = inputs.Phones.Skip(phraseStart).Take(phraseEnd - phraseStart)
                         .Any(p => p.Values.TryGetValue(descriptor.abbr, out var value) && value.Item2);
                     if (!source.Curves.Any(c => c.Abbr == descriptor.abbr) && descriptor.skipOutputIfDefault
