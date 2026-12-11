@@ -350,15 +350,23 @@ namespace OpenUtau.Core {
                 SkipPhonemizer = true,
                 SkipPhoneme = true,
             };
+        // The line lies outside the part, where values would have no effect.
+        readonly bool outside;
+        /// <param name="withinPart">
+        /// Cut the line to the part's ticks, as for drawing in the piano roll, which shows the track around the part.
+        /// </param>
         public SetCurveCommand(UProject project, UVoicePart part, string abbr, int x, int y, int lastX, int lastY,
-                HiFiUtauCurveStroke? stroke = null) : base(part) {
+                HiFiUtauCurveStroke? stroke = null, bool withinPart = false) : base(part) {
             this.project = project;
             this.abbr = abbr;
             Key = abbr;
+            double y0 = y;
+            double y1 = lastY;
+            outside = withinPart && !part.ClipToPart(ref x, ref y0, ref lastX, ref y1);
             this.x = x;
-            this.y = stroke?.BaseValue(y) ?? y;
+            this.y = stroke?.BaseValue((int)Math.Round(y0)) ?? (int)Math.Round(y0);
             this.lastX = lastX;
-            this.lastY = stroke?.BaseValue(lastY) ?? lastY;
+            this.lastY = stroke?.BaseValue((int)Math.Round(y1)) ?? (int)Math.Round(y1);
             this.stroke = stroke;
             var curve = part.curves.FirstOrDefault(c => c.abbr == abbr);
             oldXs = curve?.xs.ToArray();
@@ -366,6 +374,9 @@ namespace OpenUtau.Core {
         }
         public override string ToString() => "Edit Curve";
         public override void Execute() {
+            if (outside) {
+                return;
+            }
             var curve = Part.curves.FirstOrDefault(c => c.abbr == abbr);
             var track = project.tracks[Part.trackNo];
             if (track.TryGetExpDescriptor(project, abbr, out var descriptor)) {
@@ -459,6 +470,14 @@ namespace OpenUtau.Core {
         readonly int[] newXs;
         readonly int[] newYs;
         readonly bool setReal;
+        // Curve-only edit: same options as the SetCurveCommand it replaces in batch writes.
+        public override ValidateOptions ValidateOptions
+            => new ValidateOptions {
+                SkipTiming = true,
+                Part = Part,
+                SkipPhonemizer = true,
+                SkipPhoneme = true,
+            };
         public MergedSetCurveCommand(UProject project, UVoicePart part,
             string abbr, int[] oldXs, int[] oldYs, int[] newXs, int[] newYs, bool setReal = false) : base(part) {
             this.project = project;

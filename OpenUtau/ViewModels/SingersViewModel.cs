@@ -22,6 +22,11 @@ using Serilog;
 namespace OpenUtau.App.ViewModels {
     public partial class SingersViewModel : ViewModelBase {
         public IEnumerable<USinger> Singers => SingerManager.Inst.SingerGroups.Values.SelectMany(l => l);
+
+        [Reactive] public partial string SingerSearchText { get; set; } = string.Empty;
+
+        public static bool MatchesSearch(USinger singer, string? query) =>
+            SingerTileViewModel.Matches(SingerTileViewModel.BuildSearchTerms(singer), query?.Trim() ?? string.Empty);
         [Reactive] public partial USinger? Singer { get; set; }
         [Reactive] public partial Bitmap? Avatar { get; set; }
         [Reactive] public partial string? Info { get; set; }
@@ -131,7 +136,7 @@ namespace OpenUtau.App.ViewModels {
                             }
                         ).ToList();
                         setDefaultPhonemizerMenuItems = PhonemizerFactory.GetAll().Select(factory => 
-                            new MenuItemViewModel(singer.DefaultPhonemizer == factory.type.FullName) {
+                            new MenuItemViewModel(singer.DefaultPhonemizer == factory.Id) {
                                 Header = factory.ToString(),
                                 Command = setDefaultPhonemizerCommand,
                                 CommandParameter = factory,
@@ -210,7 +215,7 @@ namespace OpenUtau.App.ViewModels {
                 return;
             }
             try {
-                ModifyConfig(Singer, config => config.DefaultPhonemizer = factory.type.FullName ?? string.Empty);
+                ModifyConfig(Singer, config => config.DefaultPhonemizer = factory.Id ?? string.Empty);
             } catch (Exception e) {
                 var customEx = new MessageCustomizableException("Failed to save singer config", "<translate:errors.failed.savesingerconfig>", e);
                 DocManager.Inst.ExecuteCmd(new ErrorMessageNotification(customEx));
